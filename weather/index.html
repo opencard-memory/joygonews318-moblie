@@ -309,11 +309,12 @@
 
         async function fetchWeather(city) {
             try {
-                const url = `https://api.openweathermap.org/data/2.5/weather?q=${city}&appid=${API_KEY}&units=metric&lang=kr`;
+                const url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)}&appid=${API_KEY}&units=metric&lang=kr`;
                 const res = await fetch(url);
                 const data = await res.json();
 
-                if (data.cod !== 200) {
+                if (Number(data.cod) !== 200) {
+                    document.getElementById('loadingOverlay').style.display = 'none';
                     alert("도시명을 확인해주세요 (영문 입력 권장)");
                     return;
                 }
@@ -332,7 +333,7 @@
                 setAdvice(data.main.temp, data.weather[0].description, data.main.humidity);
                 document.getElementById('loadingOverlay').style.display = 'none';
             } catch (e) {
-                console.error(e);
+                console.error(e); document.getElementById('loadingOverlay').style.display = 'none'; alert("날씨 정보를 불러오지 못했습니다.");
             }
         }
 
@@ -340,10 +341,10 @@
             const targets = { 'Seoul': 'sideSeoul', 'Busan': 'sideBusan', 'Jeju': 'sideJeju', 'Gangneung': 'sideGangneung' };
             for (const [city, id] of Object.entries(targets)) {
                 try {
-                    const res = await fetch(`https://api.openweathermap.org/data/2.5/weather?q=${city}&appid=${API_KEY}&units=metric`);
+                    const res = await fetch(`https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)}&appid=${API_KEY}&units=metric`);
                     const d = await res.json();
                     document.getElementById(id).innerText = `${Math.round(d.main.temp)}°`;
-                } catch(e) {}
+                } catch(e) { document.getElementById(id).innerText = "N/A"; }
             }
         }
 
@@ -353,14 +354,13 @@
         }
 
         function getLocationWeather() {
-            if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(async (pos) => {
-                    const { latitude, longitude } = pos.coords;
+            if (!navigator.geolocation) return alert('위치 정보를 지원하지 않는 브라우저입니다.');
+            navigator.geolocation.getCurrentPosition(async pos => {
+                try { const {latitude, longitude} = pos.coords;
                     const res = await fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${latitude}&lon=${longitude}&appid=${API_KEY}&units=metric&lang=kr`);
-                    const data = await res.json();
-                    fetchWeather(data.name);
-                });
-            }
+                    const data = await res.json(); if (!res.ok || !data.name) throw new Error('weather'); await fetchWeather(data.name);
+                } catch(e) { console.error(e); alert('위치 날씨 정보를 가져오지 못했습니다.'); }
+            }, () => alert('위치 정보를 가져오는데 실패했습니다.'));
         }
 
         window.onload = () => {
