@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenCard One 로그인 · 조이고뉴스 모바일</title>
+<style>body{font-family:'Noto Sans KR',system-ui,sans-serif;background:#f4f7fc;color:#162033;display:grid;place-items:center;min-height:100vh;margin:0}.box{background:#fff;border:1px solid #dfe6f1;border-radius:16px;padding:26px;max-width:420px;width:calc(100% - 32px);box-shadow:0 16px 44px rgba(22,32,51,.1);text-align:center}h1{font-size:19px;margin:0 0 10px}p{color:#64708a;font-size:14px;line-height:1.65}.err{color:#a12626}a{color:#2f5bff;font-weight:700}</style></head>
+<body><div class="box"><h1>OpenCard One 로그인</h1><p id="msg">로그인 정보를 확인하고 있어요…</p><p><a href="/">조이고뉴스 모바일로 돌아가기</a></p></div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { getAuth, signInWithCustomToken, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+const firebaseConfig = { apiKey:"AIzaSyDOu8jfgNproVHenknRdsG-HPScyFMdO0k", authDomain:"joygonews318.firebaseapp.com", projectId:"joygonews318", storageBucket:"joygonews318.firebasestorage.app", messagingSenderId:"18066193272", appId:"1:18066193272:web:8a5e0e8e8a82d3e870e68d" };
+const msg = document.getElementById('msg');
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const code = q.get('code'), state = q.get('state'), oerr = q.get('error');
+  if (oerr) throw new Error('OpenCard One 로그인이 취소되었거나 거부되었어요: ' + oerr);
+  if (!code || !state) throw new Error('OpenCard One 인증 코드가 없어요.');
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('ocone_pkce_' + state) || 'null'); } catch (e) {}
+  if (!saved || !saved.verifier) throw new Error('로그인 요청 정보를 찾을 수 없어요. 다시 시도해 주세요.');
+  localStorage.removeItem('ocone_pkce_' + state);
+  const clientId = saved.clientId || 'joygonews2';
+  const body = new URLSearchParams({ grant_type:'authorization_code', code, redirect_uri: saved.redirectUri, client_id: clientId, code_verifier: saved.verifier }).toString();
+  const res = await fetch('https://account.opencard.uk/oauth/token', { method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body });
+  const j = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((j && (j.error_description || j.error)) || ('토큰 교환 실패 (' + res.status + ')'));
+  const sl = j.service_login;
+  if (!sl || sl.type !== 'firebase_custom_token' || !sl.token) throw new Error((j && j.service_unavailable) || '조이고뉴스 모바일 로그인 토큰을 받지 못했어요.');
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  try { await setPersistence(auth, browserLocalPersistence); } catch (e) {}
+  await signInWithCustomToken(auth, sl.token);
+  msg.textContent = '로그인했어요. 잠시 후 이동합니다…';
+  location.replace('/');
+})().catch(err => { msg.className = 'err'; msg.textContent = (err && err.message) || '로그인하지 못했어요.'; });
+</script></body></html>
