@@ -48,6 +48,7 @@
             const q = new URLSearchParams({ response_type:'code', client_id:'joygonews2', redirect_uri:redirectUri, scope:'openid email profile services', state:st, code_challenge:challenge, code_challenge_method:'S256' });
             location.href = 'https://account.opencard.uk/oauth/authorize?' + q.toString();
         };
+        if (new URLSearchParams(location.search).get('one') === '1') { try { history.replaceState({}, '', location.pathname + location.hash); } catch (e) {} window.loginOne(); }
         window.handleSignOut = async () => { if (confirm('로그아웃 하시겠습니까?')) { try { await signOut(auth); } catch(e) { console.error(e); showToast('로그아웃 실패'); } } };
         
         window.openDrawer = () => {
