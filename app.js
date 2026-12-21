@@ -36,7 +36,18 @@
         let currentNewsId = null;
         let replyUnsubscribes = {}; // 대댓글 구독 관리
 
-        window.login = () => signInWithPopup(auth, provider).catch(e => { console.error(e); showToast('로그인에 실패했습니다. 다시 시도해주세요.'); });
+        window.login = () => { const m = document.getElementById('loginChooser'); if (m) m.style.display = 'flex'; else window.googleLogin(); };
+        window.googleLogin = () => { const m = document.getElementById('loginChooser'); if (m) m.style.display = 'none'; signInWithPopup(auth, provider).catch(e => { console.error(e); showToast('로그인에 실패했습니다. 다시 시도해주세요.'); }); };
+        window.loginOne = async () => {
+            const b64u = (buf) => { const b = new Uint8Array(buf); let x = ''; for (let i = 0; i < b.length; i++) x += String.fromCharCode(b[i]); return btoa(x).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
+            const a = new Uint8Array(32); crypto.getRandomValues(a); const verifier = b64u(a);
+            const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)); const challenge = b64u(d);
+            const stA = new Uint8Array(16); crypto.getRandomValues(stA); const st = b64u(stA);
+            const redirectUri = location.origin + '/oauth/callback';
+            localStorage.setItem('ocone_pkce_' + st, JSON.stringify({ verifier, clientId: 'joygonews2', redirectUri }));
+            const q = new URLSearchParams({ response_type:'code', client_id:'joygonews2', redirect_uri:redirectUri, scope:'openid email profile services', state:st, code_challenge:challenge, code_challenge_method:'S256' });
+            location.href = 'https://account.opencard.uk/oauth/authorize?' + q.toString();
+        };
         window.handleSignOut = async () => { if (confirm('로그아웃 하시겠습니까?')) { try { await signOut(auth); } catch(e) { console.error(e); showToast('로그아웃 실패'); } } };
         
         window.openDrawer = () => {
@@ -407,7 +418,7 @@
             const area = document.getElementById('mAuthBtn');
             area.replaceChildren();
             if (user) {
-                const img = document.createElement('img'); img.src = user.photoURL || 'https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png'; img.className = 'user-profile-img'; img.alt = '로그아웃'; img.onclick = window.handleSignOut; area.appendChild(img);
+                const img = document.createElement('img'); img.src = user.photoURL || 'https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png'; img.className = 'user-profile-img'; img.alt = '계정 관리'; img.title = '계정 관리'; img.onclick = () => { location.href = '/account/'; }; area.appendChild(img);
                 try {
                     const ref = doc(db, 'users', user.uid); const snap = await getDoc(ref);
                     if (version !== profileVersion) return;
