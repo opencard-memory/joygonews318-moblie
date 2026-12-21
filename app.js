@@ -36,8 +36,7 @@
         let currentNewsId = null;
         let replyUnsubscribes = {}; // 대댓글 구독 관리
 
-        window.login = () => { const m = document.getElementById('loginChooser'); if (m) m.style.display = 'flex'; else window.googleLogin(); };
-        window.googleLogin = () => { const m = document.getElementById('loginChooser'); if (m) m.style.display = 'none'; signInWithPopup(auth, provider).catch(e => { console.error(e); showToast('로그인에 실패했습니다. 다시 시도해주세요.'); }); };
+        window.login = () => window.loginOne();
         window.loginOne = async () => {
             const b64u = (buf) => { const b = new Uint8Array(buf); let x = ''; for (let i = 0; i < b.length; i++) x += String.fromCharCode(b[i]); return btoa(x).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
             const a = new Uint8Array(32); crypto.getRandomValues(a); const verifier = b64u(a);
