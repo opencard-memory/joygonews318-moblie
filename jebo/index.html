@@ -63,63 +63,30 @@
     </div>
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-        import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-        import { getFirestore, collection, addDoc, serverTimestamp, getDoc, doc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+        import { api, loadMe } from '../jg-api.js';
 
-        // Firebase 설정
-        const firebaseConfig = {
-            apiKey: "AIzaSyDOu8jfgNproVHenknRdsG-HPScyFMdO0k",
-            authDomain: "joygonews318.firebaseapp.com",
-            projectId: "joygonews318",
-            storageBucket: "joygonews318.firebasestorage.app",
-            messagingSenderId: "18066193272",
-            appId: "1:18066193272:web:8a5e0e8e8a82d3e870e68d",
-            measurementId: "G-YGPH1T655Y"
-        };
-
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-
-        // 현재 로그인한 사용자의 닉네임을 담을 변수
+        let currentUser = null;
         let currentUserNickname = "";
 
-        // 1. 보안 체크 및 닉네임 미리 가져오기
-        onAuthStateChanged(auth, async (user) => {
-            if (!user) {
-                alert("로그인이 필요한 페이지입니다. 메인으로 이동합니다.");
-                location.href='/'; 
-            } else {
-                try {
-                    // 유저 컬렉션에서 닉네임 조회
-                    const userDocRef = doc(db, "users", user.uid);
-                    const userSnap = await getDoc(userDocRef);
-                    
-                    if (userSnap.exists()) {
-                        currentUserNickname = userSnap.data().nickname;
-                    } else {
-                        // 닉네임 설정이 안 되어있다면 구글 이름이라도 사용
-                        currentUserNickname = user.displayName || "익명 제보자";
-                    }
-                    
-                    document.getElementById('loading').style.display = 'none'; 
-                } catch (e) {
-                    console.error("사용자 정보 로드 실패:", e);
-                    currentUserNickname = user.displayName || "익명 제보자";
-                    document.getElementById('loading').style.display = 'none';
-                }
-            }
-        });
-
-        // 2. 유튜브 ID 추출 함수
         function getYoutubeID(url) {
             const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
             const match = url.match(regExp);
             return (match && match[2].length === 11) ? match[2] : null;
         }
 
-        // 3. 제보 버튼 클릭 이벤트
+        (async () => {
+            const user = await loadMe();
+            if (!user) {
+                alert("로그인이 필요한 페이지입니다. 메인으로 이동합니다.");
+                location.href = '/';
+                return;
+            }
+            currentUser = user;
+            currentUserNickname = user.nickname || (user.email || '').split('@')[0] || "익명 제보자";
+            const el = document.getElementById('loading');
+            if (el) el.style.display = 'none';
+        })();
+
         document.getElementById('submitBtn').onclick = async () => {
             const title = document.getElementById('newsTitle').value.trim();
             const url = document.getElementById('newsYoutube').value.trim();
@@ -131,28 +98,25 @@
                 alert("모든 빈칸을 채워주세요! 유튜브 링크가 올바른지도 확인해 주세요.");
                 return;
             }
+            if (!currentUser) {
+                alert("로그인이 필요합니다.");
+                location.href = '/';
+                return;
+            }
 
-            // 버튼 중복 클릭 방지
             btn.disabled = true;
             btn.innerText = "업로드 중...";
 
             try {
-                // 기사 데이터를 news 컬렉션에 추가
-                await addDoc(collection(db, "news"), {
-                    title: title,
-                    youtubeId: videoId,
-                    content: content,
-                    author: currentUserNickname, // <--- 여기서 저장된 닉네임을 사용!
-                    authorUid: auth.currentUser.uid,
-                    views: 0, // 초기 조회수 0
-                    createdAt: serverTimestamp()
+                await api('/api/joygonews2/news', {
+                    method: 'POST',
+                    body: { title: title, youtubeId: videoId, content: content }
                 });
-                
                 alert("제보가 성공적으로 완료되었습니다!");
-                location.href='/'; 
+                location.href = '/';
             } catch (e) {
                 console.error("제보 오류:", e);
-                alert("제보 중 오류가 발생했습니다. 다시 시도해 주세요.");
+                alert(e.message || "제보 중 오류가 발생했습니다. 다시 시도해 주세요.");
                 btn.disabled = false;
                 btn.innerText = "제보 완료하기";
             }

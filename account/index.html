@@ -10,8 +10,7 @@
   <div id="loggedOut" class="card" hidden>
     <h1>로그인이 필요해요</h1>
     <p class="sub">계정 관리 페이지는 로그인 후 이용할 수 있어요.</p>
-    <button class="btn primary block" id="googleLogin">Google로 로그인</button>
-    <button class="btn block" id="oneLogin">OpenCard One로 로그인</button>
+    <button class="btn primary block" id="oneLogin">OpenCard One로 로그인</button>
     <p class="sub" id="loginMsg" style="margin-top:12px"></p>
   </div>
   <div id="accountBox" hidden>
@@ -33,60 +32,43 @@
 </div>
 <div class="modal-bg" id="moveModal"><div class="modal"><h2>계정 관리 이동</h2><p>OpenCard One 계정 입니다. One Account 관리 페이지로 이동하시겠습니까?</p><div class="actions"><button class="btn" id="modalStay">취소</button><button class="btn primary" id="modalGo">이동</button></div></div></div>
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-const firebaseConfig = { apiKey:"AIzaSyDOu8jfgNproVHenknRdsG-HPScyFMdO0k", authDomain:"joygonews318.firebaseapp.com", projectId:"joygonews318", storageBucket:"joygonews318.firebasestorage.app", messagingSenderId:"18066193272", appId:"1:18066193272:web:8a5e0e8e8a82d3e870e68d" };
-const app = initializeApp(firebaseConfig); const auth = getAuth(app); const db = getFirestore(app);
+import { api, clearToken, loginOne, loadMe } from '../jg-api.js';
 const CLIENT_ID = location.hostname.includes('jegatv') ? 'jega-tv' : 'joygonews2';
 const $ = id => document.getElementById(id);
-function b64url(buf){ const b=new Uint8Array(buf); let s=''; for (let i=0;i<b.length;i++) s+=String.fromCharCode(b[i]); return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
-async function startOneLogin(){
-  const a=new Uint8Array(32); crypto.getRandomValues(a); const verifier=b64url(a);
-  const d=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)); const challenge=b64url(d);
-  const stArr=new Uint8Array(16); crypto.getRandomValues(stArr); const st=b64url(stArr);
-  const redirectUri=location.origin+'/oauth/callback';
-  localStorage.setItem('ocone_pkce_'+st, JSON.stringify({verifier, clientId:CLIENT_ID, redirectUri}));
-  const q = new URLSearchParams({response_type:'code',client_id:CLIENT_ID,redirect_uri:redirectUri,scope:'openid email profile services',state:st,code_challenge:challenge,code_challenge_method:'S256'});
-  location.href='https://account.opencard.uk/oauth/authorize?'+q.toString();
-}
-$('googleLogin').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(e => { $('loginMsg').textContent = 'Google 로그인에 실패했어요.'; });
-$('oneLogin').onclick = () => startOneLogin().catch(e => { $('loginMsg').textContent = 'OpenCard One 로그인을 시작하지 못했어요.'; });
-$('logoutBtn').onclick = async () => { await signOut(auth); location.href='/'; };
+$('oneLogin').onclick = () => loginOne(CLIENT_ID).catch(() => { $('loginMsg').textContent = 'OpenCard One 로그인을 시작하지 못했어요.'; });
+$('logoutBtn').onclick = () => { clearToken(); location.href = '/'; };
 $('modalStay').onclick = () => $('moveModal').classList.remove('open');
-$('modalGo').onclick = () => { location.href='https://account.opencard.uk/manage'; };
+$('modalGo').onclick = () => { location.href = 'https://account.opencard.uk/manage'; };
 let currentUser = null, currentNick = '';
-onAuthStateChanged(auth, async user => {
-  $('loading').hidden = true;
-  if (!user) {
-    currentUser = null; $('loggedOut').hidden = false; $('accountBox').hidden = true; return;
-  }
-  currentUser = user; $('loggedOut').hidden = true; $('accountBox').hidden = false;
+function showAccount(user) {
+  currentUser = user;
+  $('loading').hidden = true; $('loggedOut').hidden = true; $('accountBox').hidden = false;
   $('dispEmail').textContent = user.email || '';
-  try {
-    const snap = await getDoc(doc(db,'users',user.uid));
-    currentNick = snap.exists() ? (snap.data().nickname || '') : (user.displayName || '');
-    const photo = snap.exists() ? (snap.data().photoURL || user.photoURL || '') : (user.photoURL || '');
-    if (photo) { $('avatar').innerHTML = '<img src="'+photo+'" style="width:100%;height:100%;object-fit:cover;border-radius:50%">'; } else $('avatar').textContent = (currentNick || user.email || '?').charAt(0).toUpperCase();
-  } catch (e) { currentNick = user.displayName || ''; $('avatar').textContent = (user.email || '?').charAt(0).toUpperCase(); }
-  $('nickInput').value = currentNick; $('dispName').textContent = currentNick || '(닉네임 없음)';
-  try {
-    const r = await fetch('https://account.opencard.uk/api/one/auth/resolve', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:user.email})});
-    const j = await r.json();
-    if (j && j.source === 'one') {
-      $('oneAccountCard').hidden = false; $('moveModal').classList.add('open');
-    }
-  } catch (e) {}
+  currentNick = user.nickname || '';
+  const photo = user.photoURL || '';
+  if (photo) { $('avatar').innerHTML = '<img src="' + photo + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%">'; }
+  else $('avatar').textContent = (currentNick || user.email || '?').charAt(0).toUpperCase();
+  $('nickInput').value = currentNick;
+  $('dispName').textContent = currentNick || '(닉네임 없음)';
+  fetch('https://account.opencard.uk/api/one/auth/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: user.email }) })
+    .then(r => r.json()).then(j => { if (j && j.source === 'one') { $('oneAccountCard').hidden = false; $('moveModal').classList.add('open'); } }).catch(() => {});
+}
+loadMe().then(user => {
+  if (!user) { $('loading').hidden = true; currentUser = null; $('loggedOut').hidden = false; $('accountBox').hidden = true; return; }
+  showAccount(user);
 });
 $('saveBtn').onclick = async () => {
   if (!currentUser) return;
-  const nick = $('nickInput').value.trim(); if (!nick) { $('saveMsg').className='msg err'; $('saveMsg').textContent='닉네임을 입력해 주세요.'; return; }
+  const nick = $('nickInput').value.trim();
+  if (!nick) { $('saveMsg').className = 'msg err'; $('saveMsg').textContent = '닉네임을 입력해 주세요.'; return; }
   try {
-    const ref = doc(db,'users',currentUser.uid); const snap = await getDoc(ref);
-    if (snap.exists()) await setDoc(ref, { nickname: nick }, { merge: true });
-    else await setDoc(ref, { uid: currentUser.uid, nickname: nick, photoURL: currentUser.photoURL || '', email: currentUser.email, createdAt: serverTimestamp() });
-    currentNick = nick; $('dispName').textContent = nick; $('saveMsg').className='msg'; $('saveMsg').textContent='저장했어요.';
-  } catch (e) { $('saveMsg').className='msg err'; $('saveMsg').textContent = '저장하지 못했어요: ' + (e && e.message || e); }
+    const j = await api('/api/joygonews2/me', { method: 'PATCH', body: { nickname: nick } });
+    currentUser = j.user || currentUser; currentNick = j.user.nickname;
+    $('dispName').textContent = currentNick;
+    $('saveMsg').className = 'msg'; $('saveMsg').textContent = '저장했어요.';
+  } catch (e) {
+    $('saveMsg').className = 'msg err'; $('saveMsg').textContent = '저장하지 못했어요: ' + (e && e.message || e);
+  }
 };
 </script><footer id="oc-powered-footer" style="width:100%;box-sizing:border-box;padding:18px 16px calc(22px + env(safe-area-inset-bottom,0px));text-align:center;font-size:12.5px;line-height:1.6;color:#8b95a7;letter-spacing:.01em"><a href="https://www.opencard.uk" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">Powered by <b style="font-weight:700;color:#5f6b80">OpenCard</b></a></footer>
 </body></html>

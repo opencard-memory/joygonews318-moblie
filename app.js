@@ -1,20 +1,4 @@
-
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-        import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-        import { getFirestore, collection, getDocs, getDoc, doc, setDoc, query, orderBy, updateDoc, increment, addDoc, serverTimestamp, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-
-        const firebaseConfig = {
-            apiKey: "AIzaSyDOu8jfgNproVHenknRdsG-HPScyFMdO0k",
-            authDomain: "joygonews318.firebaseapp.com",
-            projectId: "joygonews318",
-            storageBucket: "joygonews318.firebasestorage.app",
-            appId: "1:18066193272:web:8a5e0e8e8a82d3e870e68d"
-        };
-
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        const provider = new GoogleAuthProvider();
+        import { api, loadMe, loginOne, logout } from './jg-api.js';
 
         const detailPage = !!document.getElementById('detailView');
         const search = document.getElementById('mSearchInput');
@@ -32,24 +16,15 @@
         let rollingIndex = 0;
         let rollingInterval = null;
         let currentUser = null;
-        let commentUnsubscribe = null;
+        let commentTimer = null;
         let currentNewsId = null;
-        let replyUnsubscribes = {}; // 대댓글 구독 관리
+        let commentMap = {};
 
-        window.login = () => window.loginOne();
-        window.loginOne = async () => {
-            const b64u = (buf) => { const b = new Uint8Array(buf); let x = ''; for (let i = 0; i < b.length; i++) x += String.fromCharCode(b[i]); return btoa(x).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
-            const a = new Uint8Array(32); crypto.getRandomValues(a); const verifier = b64u(a);
-            const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)); const challenge = b64u(d);
-            const stA = new Uint8Array(16); crypto.getRandomValues(stA); const st = b64u(stA);
-            const redirectUri = location.origin + '/oauth/callback';
-            localStorage.setItem('ocone_pkce_' + st, JSON.stringify({ verifier, clientId: 'joygonews2', redirectUri }));
-            const q = new URLSearchParams({ response_type:'code', client_id:'joygonews2', redirect_uri:redirectUri, scope:'openid email profile services', state:st, code_challenge:challenge, code_challenge_method:'S256' });
-            location.href = 'https://account.opencard.uk/oauth/authorize?' + q.toString();
-        };
-        if (new URLSearchParams(location.search).get('one') === '1') { try { history.replaceState({}, '', location.pathname + location.hash); } catch (e) {} window.loginOne(); }
-        window.handleSignOut = async () => { if (confirm('로그아웃 하시겠습니까?')) { try { await signOut(auth); } catch(e) { console.error(e); showToast('로그아웃 실패'); } } };
-        
+        window.login = () => { loginOne('joygonews2').catch(() => {}); };
+        window.loginOne = window.login;
+        if (new URLSearchParams(location.search).get('one') === '1') { try { history.replaceState({}, '', location.pathname + location.hash); } catch (e) {} window.login(); }
+        window.handleSignOut = async () => { if (confirm('로그아웃 하시겠습니까?')) { logout(); currentUser = null; userNickname = ''; await refreshAuthUI(null); showToast('로그아웃되었습니다.'); } };
+
         window.openDrawer = () => {
             document.getElementById('drawer').classList.add('active');
             document.getElementById('overlay').classList.add('active');
@@ -69,11 +44,9 @@
 
         async function loadNews() {
             try {
-                const q = query(collection(db, "news"), orderBy("createdAt", "desc"));
-                const snap = await getDocs(q);
-                allNews = snap.docs.map(d => ({id: d.id, ...d.data()}));
+                const j = await api('/api/joygonews2/news');
+                allNews = j.articles || [];
                 popularNews = [...allNews].sort((a,b) => (b.views || 0) - (a.views || 0)).slice(0, 10);
-                
                 if (!detailPage) { renderList(filterNews(search.value)); }
                 initRollingSearch();
             } catch(e) { console.error(e); }
@@ -141,19 +114,18 @@
             currentNewsId = id;
             const content = document.getElementById('mDetailContent');
             content.textContent = '상세 내용을 불러오는 중...';
-            const newsRef = doc(db, 'news', id);
             if (!sessionStorage.getItem(`viewed_${id}`)) {
-                try { await updateDoc(newsRef, {views: increment(1)}); sessionStorage.setItem(`viewed_${id}`, 'true'); }
+                try { await api(`/api/joygonews2/news/${encodeURIComponent(id)}/views`, { method: 'POST' }); sessionStorage.setItem(`viewed_${id}`, 'true'); }
                 catch (e) { console.error('조회수 업데이트 오류', e); }
             }
-            const snap = await getDoc(newsRef);
+            let d = null;
+            try { const j = await api(`/api/joygonews2/news/${encodeURIComponent(id)}`); d = j.article; } catch (e) { console.error(e); }
             if (pageLeaving) return;
-            if(snap.exists()) {
-                const d = snap.data();
+            if(d) {
                 document.getElementById('mDetailContent').innerHTML = `
                     <h2 style="margin-top:0; font-size:20px; line-height:1.4;">${esc(d.title)}</h2>
                     <div style="display:flex; justify-content:space-between; align-items:center; color:var(--text-muted); font-size:12px; margin-bottom:15px;">
-                        <span>${esc(d.author || '조이고')} 기자 · ${d.createdAt ? new Date(d.createdAt.seconds*1000).toLocaleDateString('ko-KR') : ''} · 약 ${Math.max(1, Math.ceil(String(d.content || '').length/500))}분</span>
+                        <span>${esc(d.author || '조이고')} 기자 · ${d.createdAtMs ? new Date(d.createdAtMs).toLocaleDateString('ko-KR') : ''} · 약 ${Math.max(1, Math.ceil(String(d.content || '').length/500))}분</span>
                         <span>조회수 ${d.views || 0}회</span>
                     </div>
                     <div style="aspect-ratio:16/9; margin-bottom:20px; border-radius:12px; overflow:hidden; background:#000;">
@@ -167,8 +139,7 @@
         }
 
         function stopSubscriptions() {
-            if (commentUnsubscribe) commentUnsubscribe(); commentUnsubscribe = null;
-            Object.values(replyUnsubscribes).forEach(unsub => unsub()); replyUnsubscribes = {};
+            if (commentTimer) { clearInterval(commentTimer); commentTimer = null; }
         }
         window.closeDetail = home;
         window.addEventListener('pagehide', () => {
@@ -184,40 +155,60 @@
         function detailError(e) { console.error(e); if (!pageLeaving) document.getElementById('mDetailContent').textContent = '상세 내용을 불러오지 못했습니다.'; }
         window.shareTwitter = () => window.open('https://twitter.com/intent/tweet?url=' + encodeURIComponent(location.href), '_blank', 'noopener');
 
-        function loadComments(newsId) {
+        function loadComments(nid) {
+            stopSubscriptions();
+            refreshComments(nid);
+            commentTimer = setInterval(() => { if (!pageLeaving && currentNewsId === nid) refreshComments(nid); }, 5000);
+        }
+
+        async function refreshComments(nid) {
+            if (nid !== currentNewsId) return;
             const listEl = document.getElementById('commentList');
             const countEl = document.getElementById('commentCount');
-            stopSubscriptions();
-
-            const q = query(collection(db, "news", newsId, "comments"), orderBy("createdAt", "asc"));
-
-            commentUnsubscribe = onSnapshot(q, (snap) => {
-                Object.values(replyUnsubscribes).forEach(unsub => unsub()); replyUnsubscribes = {};
-                countEl.innerText = snap.size;
-                listEl.innerHTML = '';
-                
-                if (snap.empty) {
-                    listEl.innerHTML = '<p style="text-align:center; color:gray; font-size:13px; padding:30px 0;">댓글이 없습니다.</p>';
-                    return;
-                }
-
-                snap.forEach(ds => {
-                    const c = { id: ds.id, ...ds.data() };
-                    renderCommentItem(listEl, c);
-                });
-            });
+            if (!listEl) return;
+            let comments;
+            try { comments = (await api(`/api/joygonews2/news/${encodeURIComponent(nid)}/comments`)).comments || []; }
+            catch (e) { console.error(e); return; }
+            if (nid !== currentNewsId) return;
+            countEl.innerText = comments.length;
+            listEl.innerHTML = '';
+            commentMap = {};
+            if (!comments.length) {
+                listEl.innerHTML = '<p style="text-align:center; color:gray; font-size:13px; padding:30px 0;">댓글이 없습니다.</p>';
+                return;
+            }
+            comments.forEach(c => { commentMap[c.id] = c; renderCommentItem(listEl, c); });
         }
 
         function renderCommentItem(container, c) {
             const item = document.createElement('div');
-            item.className = 'comment-item-group'; // 묶음용
+            item.className = 'comment-item-group';
             item.id = `comment-group-${c.id}`;
-            
             const photo = c.userImg || 'https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png';
-            const dateStr = c.createdAt ? new Date(c.createdAt.seconds * 1000).toLocaleString('ko-KR') : '방금 전';
-
+            const dateStr = c.createdAtMs ? new Date(c.createdAtMs).toLocaleString('ko-KR') : '방금 전';
+            const mine = currentUser && currentUser.uid === c.uid;
+            const repliesHtml = (c.replies || []).map(r => {
+                const rPhoto = r.userImg || 'https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png';
+                const rDate = r.createdAtMs ? new Date(r.createdAtMs).toLocaleString('ko-KR') : '방금 전';
+                const mineReply = currentUser && currentUser.uid === r.uid;
+                return `
+                    <div class="comment-item is-reply">
+                        <img src="${esc(rPhoto)}" class="comment-user-img" onerror="this.src='https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png'">
+                        <div class="comment-body">
+                            <div class="comment-user-info">
+                                <span class="comment-user-name">${esc(r.userName || '익명')}</span>
+                                <span class="comment-date">${rDate}</span>
+                            </div>
+                            <div class="comment-text">${esc(r.text)}</div>
+                            <div class="comment-actions">
+                                <button class="action-btn report-btn" onclick="window.reportComment('${esc(r.id)}', 'reply', '${esc(c.id)}')">신고</button>
+                                ${mineReply ? `<button class="action-btn delete-btn" onclick="window.deleteReply('${esc(c.id)}', '${esc(r.id)}')">삭제</button>` : ''}
+                            </div>
+                        </div>
+                    </div>`;
+            }).join('');
             item.innerHTML = `
-                <div class="comment-item" id="c-${c.id}">
+                <div class="comment-item" id="c-${esc(c.id)}">
                     <img src="${esc(photo)}" class="comment-user-img" onerror="this.src='https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png'">
                     <div class="comment-body">
                         <div class="comment-user-info">
@@ -226,60 +217,23 @@
                         </div>
                         <div class="comment-text">${esc(c.text)}</div>
                         <div class="comment-actions">
-                            <button class="action-btn reply-btn" onclick="window.toggleReplyForm('${c.id}')">답글</button>
-                            <button class="action-btn report-btn" onclick="window.reportComment('${c.id}', 'comment')">신고</button>
-                            ${currentUser && currentUser.uid === c.uid ? `<button class="action-btn" onclick="window.editComment('${c.id}')">수정</button> <button class="action-btn delete-btn" onclick="window.deleteComment('${c.id}')">삭제</button>` : ''}
+                            <button class="action-btn reply-btn" onclick="window.toggleReplyForm('${esc(c.id)}')">답글</button>
+                            <button class="action-btn report-btn" onclick="window.reportComment('${esc(c.id)}', 'comment')">신고</button>
+                            ${mine ? `<button class="action-btn" onclick="window.editComment('${esc(c.id)}')">수정</button> <button class="action-btn delete-btn" onclick="window.deleteComment('${esc(c.id)}')">삭제</button>` : ''}
                         </div>
-                        <div id="rf-${c.id}" class="reply-form-container">
+                        <div id="rf-${esc(c.id)}" class="reply-form-container">
                             <div class="comment-input-wrapper" style="margin-top:10px; background:white;">
-                                <textarea id="ri-${c.id}" class="comment-textarea" placeholder="답글을 남겨보세요..."></textarea>
+                                <textarea id="ri-${esc(c.id)}" class="comment-textarea" placeholder="답글을 남겨보세요..."></textarea>
                                 <div class="comment-submit-row">
-                                    <button class="comment-submit-btn" onclick="window.submitReply('${c.id}')">등록</button>
+                                    <button class="comment-submit-btn" onclick="window.submitReply('${esc(c.id)}')">등록</button>
                                 </div>
                             </div>
                         </div>
                     </div>
                 </div>
-                <div class="reply-container" id="replies-${c.id}"></div>
+                <div class="reply-container" id="replies-${esc(c.id)}">${repliesHtml}</div>
             `;
             container.appendChild(item);
-            
-            // 대댓글(replies 하위 컬렉션) 구독 시작
-            subscribeReplies(c.id);
-        }
-
-        function subscribeReplies(commentId) {
-            if (replyUnsubscribes[commentId]) replyUnsubscribes[commentId]();
-            
-            const replyListEl = document.getElementById(`replies-${commentId}`);
-            const q = query(collection(db, "news", currentNewsId, "comments", commentId, "replies"), orderBy("createdAt", "asc"));
-
-            replyUnsubscribes[commentId] = onSnapshot(q, (snap) => {
-                replyListEl.innerHTML = '';
-                snap.forEach(ds => {
-                    const r = { id: ds.id, ...ds.data() };
-                    const rItem = document.createElement('div');
-                    rItem.className = 'comment-item is-reply';
-                    const photo = r.userImg || 'https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png';
-                    const dateStr = r.createdAt ? new Date(r.createdAt.seconds * 1000).toLocaleString('ko-KR') : '방금 전';
-                    
-                    rItem.innerHTML = `
-                        <img src="${esc(photo)}" class="comment-user-img" onerror="this.src='https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png'">
-                        <div class="comment-body">
-                            <div class="comment-user-info">
-                                <span class="comment-user-name">${esc(r.userName || '익명')}</span>
-                                <span class="comment-date">${dateStr}</span>
-                            </div>
-                            <div class="comment-text">${esc(r.text)}</div>
-                            <div class="comment-actions">
-                                <button class="action-btn report-btn" onclick="window.reportComment('${r.id}', 'reply', '${commentId}')">신고</button>
-                                ${currentUser && currentUser.uid === r.uid ? `<button class="action-btn delete-btn" onclick="window.deleteReply('${commentId}', '${r.id}')">삭제</button>` : ''}
-                            </div>
-                        </div>
-                    `;
-                    replyListEl.appendChild(rItem);
-                });
-            });
         }
 
         window.submitComment = async () => {
@@ -288,16 +242,11 @@
             const text = document.getElementById('commentInput').value.trim();
             if (!text) return;
             try {
-                await addDoc(collection(db, "news", currentNewsId, "comments"), {
-                    createdAt: serverTimestamp(),
-                    text: text,
-                    uid: currentUser.uid,
-                    userImg: currentUser.photoURL || '',
-                    userName: userNickname
-                });
+                await api(`/api/joygonews2/news/${encodeURIComponent(currentNewsId)}/comments`, { method: 'POST', body: { text: text } });
                 document.getElementById('commentInput').value = '';
                 showToast('댓글이 등록되었습니다.');
-            } catch (e) { console.error(e); }
+                refreshComments(currentNewsId);
+            } catch (e) { console.error(e); showToast(e.message || '댓글 등록 실패'); }
         };
 
         window.submitReply = async (commentId) => {
@@ -307,42 +256,42 @@
             const text = inputEl.value.trim();
             if (!text) return;
             try {
-                // 상위 컬렉션(comments)의 문서 안에 'replies'라는 하위 컬렉션 생성
-                await addDoc(collection(db, "news", currentNewsId, "comments", commentId, "replies"), {
-                    createdAt: serverTimestamp(),
-                    text: text,
-                    uid: currentUser.uid,
-                    userImg: currentUser.photoURL || '',
-                    userName: userNickname
-                });
+                await api(`/api/joygonews2/news/${encodeURIComponent(currentNewsId)}/comments/${encodeURIComponent(commentId)}/replies`, { method: 'POST', body: { text: text } });
                 inputEl.value = '';
                 document.getElementById(`rf-${commentId}`).classList.remove('active');
                 showToast('답글이 등록되었습니다.');
-            } catch (e) { console.error(e); }
+                refreshComments(currentNewsId);
+            } catch (e) { console.error(e); showToast(e.message || '답글 등록 실패'); }
         };
 
         window.editComment = async id => {
             try {
-                const ref = doc(db, 'news', currentNewsId, 'comments', id), snap = await getDoc(ref);
-                if (!snap.exists() || snap.data().uid !== currentUser?.uid) return;
-                const value = prompt('댓글 수정:', snap.data().text);
-                if (value && value.trim() && value.trim() !== snap.data().text) { await updateDoc(ref, {text: value.trim()}); showToast('수정되었습니다.'); }
+                const c = commentMap[id];
+                if (!c || !currentUser || c.uid !== currentUser.uid) return;
+                const value = prompt('댓글 수정:', c.text);
+                if (value && value.trim() && value.trim() !== c.text) {
+                    await api(`/api/joygonews2/news/${encodeURIComponent(currentNewsId)}/comments/${encodeURIComponent(id)}`, { method: 'PATCH', body: { text: value.trim() } });
+                    showToast('수정되었습니다.');
+                    refreshComments(currentNewsId);
+                }
             } catch(e) { console.error(e); showToast('수정 실패'); }
         };
         window.deleteComment = async (cid) => {
             if (!confirm('삭제하시겠습니까?')) return;
             try {
-                await deleteDoc(doc(db, "news", currentNewsId, "comments", cid));
+                await api(`/api/joygonews2/news/${encodeURIComponent(currentNewsId)}/comments/${encodeURIComponent(cid)}`, { method: 'DELETE' });
                 showToast('삭제되었습니다.');
-            } catch (e) { console.error(e); }
+                refreshComments(currentNewsId);
+            } catch (e) { console.error(e); showToast(e.message || '삭제 실패'); }
         };
 
         window.deleteReply = async (commentId, replyId) => {
             if (!confirm('답글을 삭제하시겠습니까?')) return;
             try {
-                await deleteDoc(doc(db, "news", currentNewsId, "comments", commentId, "replies", replyId));
+                await api(`/api/joygonews2/news/${encodeURIComponent(currentNewsId)}/comments/${encodeURIComponent(commentId)}/replies/${encodeURIComponent(replyId)}`, { method: 'DELETE' });
                 showToast('삭제되었습니다.');
-            } catch (e) { console.error(e); }
+                refreshComments(currentNewsId);
+            } catch (e) { console.error(e); showToast(e.message || '삭제 실패'); }
         };
 
         window.toggleReplyForm = id => document.getElementById(`rf-${id}`)?.classList.toggle('active');
@@ -351,19 +300,12 @@
             const reason = prompt('신고 사유를 입력해주세요:');
             if(!reason) return;
             try {
-                await addDoc(collection(db, "reports"), {
-                    commentId: type === 'comment' ? id : commentId,
-                    reporterUid: currentUser.uid,
-                    newsId: currentNewsId,
-                    targetId: id,
-                    parentId: commentId, // 대댓글인 경우 부모 댓글 ID 저장
-                    reporter: currentUser.uid,
-                    reason: reason,
-                    type: type, // 'comment' or 'reply'
-                    createdAt: serverTimestamp()
+                await api('/api/joygonews2/reports', {
+                    method: 'POST',
+                    body: { commentId: type === 'comment' ? id : commentId, newsId: currentNewsId, targetId: id, parentId: commentId, reason: reason, type: type }
                 });
                 showToast('신고가 접수되었습니다.');
-            } catch (e) { console.error(e); }
+            } catch (e) { console.error(e); showToast(e.message || '신고 접수 실패'); }
         };
 
         function updateCommentUI(user) {
@@ -413,28 +355,29 @@
         }
 
         let profileVersion = 0;
-        onAuthStateChanged(auth, async user => {
-            const version = ++profileVersion; currentUser = user; userNickname = '';
+        async function refreshAuthUI(prefetched) {
+            const version = ++profileVersion;
+            const user = prefetched !== undefined ? prefetched : await loadMe();
+            if (version !== profileVersion) return;
+            currentUser = user; userNickname = '';
             const area = document.getElementById('mAuthBtn');
             area.replaceChildren();
             if (user) {
                 const img = document.createElement('img'); img.src = user.photoURL || 'https://www.gstatic.com/images/branding/product/2x/avatar_anonymous_96x96dp.png'; img.className = 'user-profile-img'; img.alt = '계정 관리'; img.title = '계정 관리'; img.onclick = () => { location.href = '/account/'; }; area.appendChild(img);
-                try {
-                    const ref = doc(db, 'users', user.uid); const snap = await getDoc(ref);
-                    if (version !== profileVersion) return;
-                    if (snap.exists() && snap.data().nickname) userNickname = snap.data().nickname;
-                    else {
-                        const nick = prompt('닉네임을 설정해주세요 (최대 10자)', (user.displayName || '').slice(0,10));
-                        if (nick && nick.trim() && nick.trim().length <= 10) {
-                            await setDoc(ref, { uid:user.uid, nickname:nick.trim(), photoURL:user.photoURL, email:user.email, createdAt:serverTimestamp() }, {merge:true});
-                            if (version !== profileVersion) return;
-                            userNickname = nick.trim(); showToast('닉네임 설정 완료!');
-                        } else { showToast('닉네임 설정이 필요합니다. 다시 로그인해주세요.'); }
-                    }
-                } catch(e) { console.error(e); showToast('사용자 정보를 불러오지 못했습니다.'); }
+                if (user.nickname) userNickname = user.nickname;
+                else {
+                    const nick = prompt('닉네임을 설정해주세요 (최대 10자)', (user.email || '').split('@')[0].slice(0,10));
+                    if (nick && nick.trim() && nick.trim().length <= 10) {
+                        try {
+                            const j = await api('/api/joygonews2/me', { method: 'PATCH', body: { nickname: nick.trim() } });
+                            currentUser = j.user || user; userNickname = j.user.nickname; showToast('닉네임 설정 완료!');
+                        } catch(e) { console.error(e); showToast('닉네임을 저장하지 못했습니다.'); }
+                    } else { showToast('닉네임 설정이 필요합니다. 계정 관리에서 설정해주세요.'); }
+                }
             } else {
                 const btn = document.createElement('button'); btn.className = 'login-btn-top'; btn.textContent = '로그인'; btn.onclick = window.login; area.appendChild(btn);
             }
             if (version !== profileVersion) return;
-            updateCommentUI(user); if (detailPage && currentNewsId && !pageLeaving) loadComments(currentNewsId);
-        });
+            updateCommentUI(currentUser); if (detailPage && currentNewsId && !pageLeaving) loadComments(currentNewsId);
+        }
+        refreshAuthUI();

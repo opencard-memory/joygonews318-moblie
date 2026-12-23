@@ -3,9 +3,6 @@
 <style>body{font-family:'Noto Sans KR',system-ui,sans-serif;background:#f4f7fc;color:#162033;display:grid;place-items:center;min-height:100vh;margin:0}.box{background:#fff;border:1px solid #dfe6f1;border-radius:16px;padding:26px;max-width:420px;width:calc(100% - 32px);box-shadow:0 16px 44px rgba(22,32,51,.1);text-align:center}h1{font-size:19px;margin:0 0 10px}p{color:#64708a;font-size:14px;line-height:1.65}.err{color:#a12626}a{color:#2f5bff;font-weight:700}</style></head>
 <body><div class="box"><h1>OpenCard One 로그인</h1><p id="msg">로그인 정보를 확인하고 있어요…</p><p><a href="/">조이고뉴스 모바일로 돌아가기</a></p></div>
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, signInWithCustomToken, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-const firebaseConfig = { apiKey:"AIzaSyDOu8jfgNproVHenknRdsG-HPScyFMdO0k", authDomain:"joygonews318.firebaseapp.com", projectId:"joygonews318", storageBucket:"joygonews318.firebasestorage.app", messagingSenderId:"18066193272", appId:"1:18066193272:web:8a5e0e8e8a82d3e870e68d" };
 const msg = document.getElementById('msg');
 (async () => {
   const q = new URLSearchParams(location.search);
@@ -22,11 +19,8 @@ const msg = document.getElementById('msg');
   const j = await res.json().catch(() => null);
   if (!res.ok) throw new Error((j && (j.error_description || j.error)) || ('토큰 교환 실패 (' + res.status + ')'));
   const sl = j.service_login;
-  if (!sl || sl.type !== 'firebase_custom_token' || !sl.token) throw new Error((j && j.service_unavailable) || '조이고뉴스 모바일 로그인 토큰을 받지 못했어요.');
-  const app = initializeApp(firebaseConfig);
-  const auth = getAuth(app);
-  try { await setPersistence(auth, browserLocalPersistence); } catch (e) {}
-  await signInWithCustomToken(auth, sl.token);
+  if (!sl || sl.type !== 'opencard_session' || !sl.token) throw new Error((j && j.service_unavailable) || '조이고뉴스 모바일 로그인 세션을 받지 못했어요.');
+  localStorage.setItem('oc_jg_session', sl.token);
   msg.textContent = '로그인했어요. 잠시 후 이동합니다…';
   location.replace('/');
 })().catch(err => { msg.className = 'err'; msg.textContent = (err && err.message) || '로그인하지 못했어요.'; });
